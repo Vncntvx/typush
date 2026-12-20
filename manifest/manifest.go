@@ -33,12 +33,12 @@ var Disciplines = []string{
 	"theology", "transportation",
 }
 
-// Manifest maps typst.toml. Unknown [tool.*] tables are preserved via Tool.
+// Manifest maps typst.toml. Each entry under [tool] must be a table.
 // Undecoded holds unknown top-level/package/template keys (bundler rejects them).
 type Manifest struct {
-	Package  PackageInfo    `toml:"package" json:"package"`
-	Template *TemplateInfo  `toml:"template,omitempty" json:"template,omitempty"`
-	Tool     map[string]any `toml:"tool,omitempty" json:"tool,omitempty"`
+	Package  PackageInfo               `toml:"package" json:"package"`
+	Template *TemplateInfo             `toml:"template,omitempty" json:"template,omitempty"`
+	Tool     map[string]map[string]any `toml:"tool,omitempty" json:"tool,omitempty"`
 
 	undecoded []string
 }
@@ -243,7 +243,20 @@ func Read(dir string) (*Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse the package manifest: %w", err)
 	}
+	// The TOML decoder leaves a map nil for non-table values, even for explicit keys.
+	if m.Tool == nil && md.IsDefined("tool") {
+		return nil, fmt.Errorf("tool must be a table")
+	}
+	for name, section := range m.Tool {
+		if section == nil {
+			return nil, fmt.Errorf("tool.%s must be a table", name)
+		}
+	}
 	for _, k := range md.Undecoded() {
+		// The decoder reports nested keys even when Tool already holds their values.
+		if len(k) > 0 && k[0] == "tool" {
+			continue
+		}
 		m.undecoded = append(m.undecoded, k.String())
 	}
 	if err := m.Validate(); err != nil {

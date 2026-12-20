@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -55,6 +56,8 @@ version = "0.1.0"
 entrypoint = "src/main.pdf"
 authors = ["me"]
 `,
+		"tool = 1\n" + buildManifest(universeBase(), ""),
+		buildManifest(universeBase(), "[tool]\nfoo = \"bar\"\n"),
 	} {
 		if _, err := manifest.Read(writeTOML(t, body)); err == nil {
 			t.Fatalf("expected error for %q", body)
@@ -62,18 +65,18 @@ authors = ["me"]
 	}
 }
 
-func TestRoundTripToolPreserved(t *testing.T) {
-	dir := writeTOML(t, `[package]
-name = "demo"
-version = "0.1.0"
-entrypoint = "src/lib.typ"
-authors = ["me"]
+const toolConfig = `
+[tool.package-check.lints]
+"src/kebab-case" = { allow.matches = ["_[a-z][a-z0-9]*(?:-[a-z0-9]+)*"] }
+`
 
-[tool.typush]
-hello = "world"
-`)
+func TestRoundTripToolPreserved(t *testing.T) {
+	dir := writeTOML(t, buildManifest(universeBase(), toolConfig))
 	m, err := manifest.Read(dir)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ValidateUniverse(); err != nil {
 		t.Fatal(err)
 	}
 	if err := manifest.Write(dir, m); err != nil {
@@ -83,8 +86,8 @@ hello = "world"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m2.Tool == nil {
-		t.Fatalf("expected tool table preserved, got nil")
+	if m2.Tool["package-check"]["lints"] == nil || !reflect.DeepEqual(m2.Tool, m.Tool) {
+		t.Fatalf("tool configuration changed: got %#v, want %#v", m2.Tool, m.Tool)
 	}
 }
 
@@ -108,7 +111,7 @@ func universeBase() map[string]string {
 	}
 }
 
-func buildManifest(pkg map[string]string, template string) string {
+func buildManifest(pkg map[string]string, extraTables string) string {
 	var sb strings.Builder
 	sb.WriteString("[package]\n")
 	keys := []string{"name", "version", "entrypoint", "authors", "license", "description", "homepage", "repository", "keywords", "categories", "disciplines", "compiler", "exclude", "foo"}
@@ -117,7 +120,7 @@ func buildManifest(pkg map[string]string, template string) string {
 			fmt.Fprintf(&sb, "%s = %s\n", k, v)
 		}
 	}
-	sb.WriteString(template)
+	sb.WriteString(extraTables)
 	return sb.String()
 }
 
@@ -149,14 +152,14 @@ func TestValidateUniverseRejects(t *testing.T) {
 		"bad version":        func(p map[string]string) { p["version"] = `"x"` },
 		"template no catego": func(p map[string]string) {},
 	}
-	templates := map[string]string{
+	extraTables := map[string]string{
+		"unknown field":      toolConfig,
 		"template no catego": "[template]\npath = \"template\"\nentrypoint = \"main.typ\"\n",
 	}
 	for name, mutate := range cases {
 		p := universeBase()
 		mutate(p)
-		tpl := templates[name]
-		dir := writeTOML(t, buildManifest(p, tpl))
+		dir := writeTOML(t, buildManifest(p, extraTables[name]))
 		m, err := manifest.Read(dir)
 		if err != nil {
 			continue // read-time rejection also counts as reject
