@@ -23,7 +23,13 @@ builds:
 
 archives:
   - id: default
-    formats: [tar.gz, zip]
+    formats: [tar.gz]
+    files:
+      - README.md
+      - README.en.md
+      - LICENSE*
+  - id: zip
+    formats: [zip]
     files:
       - README.md
       - README.en.md
@@ -40,7 +46,8 @@ changelog:
   use: github
 
 brews:
-  - repository:
+  - ids: [default]
+    repository:
       owner: Vncntvx
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
