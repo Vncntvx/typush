@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -55,6 +56,10 @@ version = "0.1.0"
 entrypoint = "src/main.pdf"
 authors = ["me"]
 `,
+		"tool = 1\n" + buildManifest(universeBase(), ""),
+		buildManifest(universeBase(), "[tool]\nfoo = \"bar\"\n"),
+		"tool.foo = \"bar\"\n" + buildManifest(universeBase(), ""),
+		buildManifest(universeBase(), "[[tool.foo]]\nx = 1\n"),
 	} {
 		if _, err := manifest.Read(writeTOML(t, body)); err == nil {
 			t.Fatalf("expected error for %q", body)
@@ -62,18 +67,43 @@ authors = ["me"]
 	}
 }
 
-func TestRoundTripToolPreserved(t *testing.T) {
-	dir := writeTOML(t, `[package]
-name = "demo"
-version = "0.1.0"
-entrypoint = "src/lib.typ"
-authors = ["me"]
+// An empty [tool] table is valid and must not trip the nil-map guard.
+func TestReadEmptyTool(t *testing.T) {
+	for _, body := range []string{
+		buildManifest(universeBase(), "[tool]\n"),
+		"tool = {}\n" + buildManifest(universeBase(), ""),
+	} {
+		m, err := manifest.Read(writeTOML(t, body))
+		if err != nil {
+			t.Fatalf("expected empty tool table to parse: %v", err)
+		}
+		if err := m.ValidateUniverse(); err != nil {
+			t.Fatalf("expected empty tool table to validate: %v", err)
+		}
+	}
+}
 
-[tool.typush]
-hello = "world"
-`)
+// Every non-table entry is reported, in a stable order.
+func TestReadToolNonTables(t *testing.T) {
+	dir := writeTOML(t, buildManifest(universeBase(), "[tool]\nfoo = 1\nbar = 2\n"))
+	_, err := manifest.Read(dir)
+	if err == nil || err.Error() != "tool.bar, tool.foo must be a table" {
+		t.Fatalf("got %v, want both offenders sorted", err)
+	}
+}
+
+const toolConfig = `
+[tool.package-check.lints]
+"src/kebab-case" = { allow.matches = ["_[a-z][a-z0-9]*(?:-[a-z0-9]+)*"] }
+`
+
+func TestRoundTripToolPreserved(t *testing.T) {
+	dir := writeTOML(t, buildManifest(universeBase(), toolConfig))
 	m, err := manifest.Read(dir)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ValidateUniverse(); err != nil {
 		t.Fatal(err)
 	}
 	if err := manifest.Write(dir, m); err != nil {
@@ -83,8 +113,8 @@ hello = "world"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m2.Tool == nil {
-		t.Fatalf("expected tool table preserved, got nil")
+	if m2.Tool["package-check"]["lints"] == nil || !reflect.DeepEqual(m2.Tool, m.Tool) {
+		t.Fatalf("tool configuration changed: got %#v, want %#v", m2.Tool, m.Tool)
 	}
 }
 
@@ -108,7 +138,7 @@ func universeBase() map[string]string {
 	}
 }
 
-func buildManifest(pkg map[string]string, template string) string {
+func buildManifest(pkg map[string]string, extraTables string) string {
 	var sb strings.Builder
 	sb.WriteString("[package]\n")
 	keys := []string{"name", "version", "entrypoint", "authors", "license", "description", "homepage", "repository", "keywords", "categories", "disciplines", "compiler", "exclude", "foo"}
@@ -117,7 +147,7 @@ func buildManifest(pkg map[string]string, template string) string {
 			fmt.Fprintf(&sb, "%s = %s\n", k, v)
 		}
 	}
-	sb.WriteString(template)
+	sb.WriteString(extraTables)
 	return sb.String()
 }
 
@@ -148,15 +178,20 @@ func TestValidateUniverseRejects(t *testing.T) {
 		"bad name":           func(p map[string]string) { p["name"] = `"9bad"` },
 		"bad version":        func(p map[string]string) { p["version"] = `"x"` },
 		"template no catego": func(p map[string]string) {},
+		"tool wrong case":    func(p map[string]string) {},
 	}
-	templates := map[string]string{
+	// Extra tables paired with a case: "unknown field" keeps the tool config to
+	// prove it does not mask unknown fields, and "tool wrong case" must stay an
+	// unknown field because the bundler matches keys exactly.
+	extraTables := map[string]string{
+		"unknown field":      toolConfig,
 		"template no catego": "[template]\npath = \"template\"\nentrypoint = \"main.typ\"\n",
+		"tool wrong case":    "[Tool.mytool]\nx = 1\n",
 	}
 	for name, mutate := range cases {
 		p := universeBase()
 		mutate(p)
-		tpl := templates[name]
-		dir := writeTOML(t, buildManifest(p, tpl))
+		dir := writeTOML(t, buildManifest(p, extraTables[name]))
 		m, err := manifest.Read(dir)
 		if err != nil {
 			continue // read-time rejection also counts as reject
