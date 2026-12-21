@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -247,10 +248,16 @@ func Read(dir string) (*Manifest, error) {
 	if m.Tool == nil && md.IsDefined("tool") {
 		return nil, fmt.Errorf("tool must be a table")
 	}
+	var nonTables []string
 	for name, section := range m.Tool {
 		if section == nil {
-			return nil, fmt.Errorf("tool.%s must be a table", name)
+			nonTables = append(nonTables, "tool."+name)
 		}
+	}
+	if len(nonTables) > 0 {
+		// Map order is random; report every offender in a stable order.
+		sort.Strings(nonTables)
+		return nil, fmt.Errorf("%s must be a table", strings.Join(nonTables, ", "))
 	}
 	for _, k := range md.Undecoded() {
 		// The decoder reports nested keys even when Tool already holds their values.
@@ -258,6 +265,14 @@ func Read(dir string) (*Manifest, error) {
 			continue
 		}
 		m.undecoded = append(m.undecoded, k.String())
+	}
+	// The decoder matches struct fields case-insensitively, so `[Tool.*]` fills
+	// Tool; the bundler matches exactly and rejects it as an unknown field.
+	for _, k := range md.Keys() {
+		if len(k) > 0 && k[0] != "tool" && strings.EqualFold(k[0], "tool") {
+			m.undecoded = append(m.undecoded, k[0])
+			break
+		}
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err

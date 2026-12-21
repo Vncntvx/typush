@@ -58,10 +58,37 @@ authors = ["me"]
 `,
 		"tool = 1\n" + buildManifest(universeBase(), ""),
 		buildManifest(universeBase(), "[tool]\nfoo = \"bar\"\n"),
+		"tool.foo = \"bar\"\n" + buildManifest(universeBase(), ""),
+		buildManifest(universeBase(), "[[tool.foo]]\nx = 1\n"),
 	} {
 		if _, err := manifest.Read(writeTOML(t, body)); err == nil {
 			t.Fatalf("expected error for %q", body)
 		}
+	}
+}
+
+// An empty [tool] table is valid and must not trip the nil-map guard.
+func TestReadEmptyTool(t *testing.T) {
+	for _, body := range []string{
+		buildManifest(universeBase(), "[tool]\n"),
+		"tool = {}\n" + buildManifest(universeBase(), ""),
+	} {
+		m, err := manifest.Read(writeTOML(t, body))
+		if err != nil {
+			t.Fatalf("expected empty tool table to parse: %v", err)
+		}
+		if err := m.ValidateUniverse(); err != nil {
+			t.Fatalf("expected empty tool table to validate: %v", err)
+		}
+	}
+}
+
+// Every non-table entry is reported, in a stable order.
+func TestReadToolNonTables(t *testing.T) {
+	dir := writeTOML(t, buildManifest(universeBase(), "[tool]\nfoo = 1\nbar = 2\n"))
+	_, err := manifest.Read(dir)
+	if err == nil || err.Error() != "tool.bar, tool.foo must be a table" {
+		t.Fatalf("got %v, want both offenders sorted", err)
 	}
 }
 
@@ -151,10 +178,15 @@ func TestValidateUniverseRejects(t *testing.T) {
 		"bad name":           func(p map[string]string) { p["name"] = `"9bad"` },
 		"bad version":        func(p map[string]string) { p["version"] = `"x"` },
 		"template no catego": func(p map[string]string) {},
+		"tool wrong case":    func(p map[string]string) {},
 	}
+	// Extra tables paired with a case: "unknown field" keeps the tool config to
+	// prove it does not mask unknown fields, and "tool wrong case" must stay an
+	// unknown field because the bundler matches keys exactly.
 	extraTables := map[string]string{
 		"unknown field":      toolConfig,
 		"template no catego": "[template]\npath = \"template\"\nentrypoint = \"main.typ\"\n",
+		"tool wrong case":    "[Tool.mytool]\nx = 1\n",
 	}
 	for name, mutate := range cases {
 		p := universeBase()
